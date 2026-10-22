@@ -420,6 +420,21 @@ pub(crate) fn request_start_recording<R: Runtime>(app: &AppHandle<R>, meeting_na
     });
 }
 
+/// Stop the current recording on request from outside the app (a second launch with
+/// `--stop-recording`, e.g. from a reminder after the call ended). Same path as the
+/// tray's "Stop Recording", so the frontend saves and processes the meeting as usual.
+pub(crate) fn request_stop_recording<R: Runtime>(app: &AppHandle<R>) {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !crate::is_recording().await {
+            log::info!("External stop request ignored: not recording");
+            focus_main_window(&app_clone);
+            return;
+        }
+        stop_recording_handler(&app_clone);
+    });
+}
+
 pub(crate) fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         if let Err(e) = window.unminimize() {
