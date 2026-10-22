@@ -567,7 +567,8 @@ pub fn run() {
             );
 
             // `--start-recording [--meeting-name=<title>]` starts a recording in the
-            // running instance (used by external reminders); otherwise just focus.
+            // running instance (used by external reminders), `--stop-recording` stops it;
+            // otherwise just focus.
             if args.iter().any(|a| a == "--start-recording") {
                 let meeting_name = args
                     .iter()
@@ -576,6 +577,10 @@ pub fn run() {
                     .filter(|n| !n.is_empty());
                 log_info!("External start-recording request; meeting_name_present={}", meeting_name.is_some());
                 tray::request_start_recording(app, meeting_name);
+            } else if args.iter().any(|a| a == "--stop-recording") {
+                // `--stop-recording` stops the current recording (e.g. a reminder after the call ended)
+                log_info!("External stop-recording request");
+                tray::request_stop_recording(app);
             } else {
                 tray::focus_main_window(app);
             }
