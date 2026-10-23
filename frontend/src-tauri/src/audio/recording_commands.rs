@@ -763,7 +763,15 @@ pub async fn stop_recording<R: Runtime>(
     };
 
     if let Some(task_handle) = transcription_task {
-        info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
+        // Fork: wait at most STOP_TRANSCRIPTION_WAIT_SECS for the live transcription to catch up. The audio
+        // file is always complete; a slow engine (a remote server still loading, a busy local model) used to
+        // keep the app in "Processing transcripts" for minutes and block the next recording. Only the tail of
+        // the live transcript can be lost; MEETILY_STOP_TRANSCRIPTION_WAIT_SECS overrides the limit.
+        let wait_secs: u64 = std::env::var("MEETILY_STOP_TRANSCRIPTION_WAIT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(STOP_TRANSCRIPTION_WAIT_SECS);
+        info!("⏳ Waiting up to {}s for the remaining transcription chunks", wait_secs);
 
         // Enhanced progress monitoring during shutdown
         let progress_app = app.clone();
@@ -788,9 +796,9 @@ pub async fn stop_recording<R: Runtime>(
             }
         });
 
-        // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
+        let worker_abort = task_handle.abort_handle();
         match tokio::time::timeout(
-            tokio::time::Duration::from_secs(600), // 10 minutes max
+            tokio::time::Duration::from_secs(wait_secs),
             task_handle
         ).await {
             Ok(Ok(())) => {
@@ -801,8 +809,9 @@ pub async fn stop_recording<R: Runtime>(
                 // Continue anyway - the worker may have processed most chunks
             }
             Err(_) => {
-                warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
-                // Continue shutdown even on timeout - better to lose some chunks than hang forever
+                warn!("⏱️ Live transcription still busy after {}s; finishing the stop without its remaining chunks (audio is complete)", wait_secs);
+                // Stop the worker before the model is unloaded below; its late results would not be saved anyway
+                worker_abort.abort();
             }
         }
 
@@ -1113,6 +1122,9 @@ pub async fn get_transcription_status() -> TranscriptionStatus {
 }
 
 /// Pause the current recording
+/// Fork: longest wait for live transcription when a recording stops (see stop path).
+const STOP_TRANSCRIPTION_WAIT_SECS: u64 = 15;
+
 #[tauri::command]
 pub async fn pause_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     info!("Pausing recording");
