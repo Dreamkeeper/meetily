@@ -215,6 +215,11 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   };
 
   const isCompletingRef = useRef(false);
+  // Set once loadOnboardingStatus() has finished. Until then the state still holds the defaults
+  // (step 1, not completed), and saving it would overwrite a completed onboarding on disk. A page
+  // reload (tray or command-line "start recording" use window.location.assign('/')) is busy enough
+  // for the debounced auto-save to fire before the loaded status reaches the state.
+  const statusLoadedRef = useRef(false);
 
   // Auto-save on state change (debounced)
   useEffect(() => {
@@ -222,7 +227,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
     // Don't auto-save if completed (to avoid overwriting completion status)
     // Also don't auto-save if we are currently in the process of completing
-    if (completed || isCompletingRef.current) return;
+    if (completed || isCompletingRef.current || !statusLoadedRef.current) return;
 
     saveTimeoutRef.current = setTimeout(() => {
       saveOnboardingStatus();
@@ -377,6 +382,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       }
     } catch (error) {
       console.error('[OnboardingContext] Failed to load onboarding status:', error);
+    } finally {
+      statusLoadedRef.current = true;
     }
   };
 
@@ -446,6 +453,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     // that overwrites the "completed" status set by completeOnboarding
     if (isCompletingRef.current) {
       console.log('[OnboardingContext] Skipping saveOnboardingStatus because completion is in progress');
+      return;
+    }
+    if (!statusLoadedRef.current) {
+      console.log('[OnboardingContext] Skipping saveOnboardingStatus until the saved status is loaded');
       return;
     }
 
