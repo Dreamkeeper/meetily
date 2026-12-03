@@ -4,6 +4,11 @@ mod ffmpeg;
 mod onnxruntime;
 
 fn main() {
+    // `cargo build --release` alone still selects Tauri's devUrl unless the
+    // CLI enables tauri/custom-protocol. Never ship that unusable executable.
+    if std::env::var("PROFILE").as_deref() == Ok("release") && tauri_build::is_dev() {
+        panic!("Release build is in Tauri development mode. Build with `pnpm tauri build` so the packaged frontend is embedded (tauri/custom-protocol).");
+    }
     // GPU Acceleration Detection and Build Guidance
     detect_and_report_gpu_capabilities();
 

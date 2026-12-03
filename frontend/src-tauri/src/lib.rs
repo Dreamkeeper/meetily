@@ -555,6 +555,17 @@ pub fn get_language_preference_internal() -> Option<String> {
 }
 
 pub fn run() {
+    // A background launch must configure the native window before creation;
+    // hiding it in setup is too late to prevent a flash or activation.
+    let mut context = tauri::generate_context!();
+    if std::env::args().any(|arg| arg == "--background") {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" {
+                window.visible = false;
+                window.focus = false;
+            }
+        }
+    }
     let mut builder = tauri::Builder::default();
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -581,6 +592,8 @@ pub fn run() {
                 // `--stop-recording` stops the current recording (e.g. a reminder after the call ended)
                 log_info!("External stop-recording request");
                 tray::request_stop_recording(app);
+            } else if args.iter().any(|a| a == "--background") {
+                log_info!("Background launch ignored: an instance is already running");
             } else {
                 tray::focus_main_window(app);
             }
@@ -972,7 +985,7 @@ pub fn run() {
             audio::import::cancel_import_command,
             audio::import::is_import_in_progress_command,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             match event {

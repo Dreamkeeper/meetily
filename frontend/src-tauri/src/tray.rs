@@ -39,7 +39,10 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
         "toggle_recording" => toggle_recording_handler(app),
         "pause_recording" => pause_recording_handler(app),
         "resume_recording" => resume_recording_handler(app),
-        "stop_recording" => stop_recording_handler(app),
+        "stop_recording" => {
+            focus_main_window(app);
+            stop_recording_handler(app);
+        }
         "open_window" => focus_main_window(app),
         "settings" => {
             focus_main_window(app);
@@ -153,7 +156,6 @@ fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     // Immediately show stopping state
     set_tray_state(app, RecordingState::Stopping);
 
-    focus_main_window(app);
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         log::info!("Tray: Stopping recording...");
@@ -396,7 +398,8 @@ fn build_menu<R: Runtime>(
 /// Uses the same path as the tray's "Start Recording": the frontend picks the
 /// selected devices and starts; the optional title replaces the generated one.
 pub(crate) fn request_start_recording<R: Runtime>(app: &AppHandle<R>, meeting_name: Option<String>) {
-    focus_main_window(app);
+    // External recording commands are background operations. In particular, an
+    // already-recording no-op must not activate the window or synthesize keys.
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if crate::is_recording().await {
@@ -428,7 +431,6 @@ pub(crate) fn request_stop_recording<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         if !crate::is_recording().await {
             log::info!("External stop request ignored: not recording");
-            focus_main_window(&app_clone);
             return;
         }
         stop_recording_handler(&app_clone);
