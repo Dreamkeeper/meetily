@@ -1,0 +1,7 @@
+{
+  "productName": "Meetily fork test",
+  "identifier": "com.meetily.phoenix-test",
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}

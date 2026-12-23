@@ -489,9 +489,16 @@ mod tests {
         ).unwrap();
 
         // 60 seconds of interleaved stereo in 0.5s chunks (2 samples per frame)
+        // Sound only on the left in checkpoint one and only on the right in two.
+        let tone: Vec<f32> = (0..24000)
+            .map(|n| 0.25 * (std::f32::consts::TAU * 440.0 * n as f32 / 48000.0).sin())
+            .collect();
         for i in 0..120 {
+            let data = tone.iter().flat_map(|&sample| {
+                if i < 60 { [sample, 0.0] } else { [0.0, sample] }
+            }).collect();
             let chunk = AudioChunk {
-                data: vec![0.25f32; 24000 * 2],
+                data,
                 sample_rate: 48000,
                 timestamp: i as f64 * 0.5,
                 chunk_id: i as u64,
@@ -505,7 +512,19 @@ mod tests {
 
         let final_path = saver.finalize().await.unwrap();
         assert_eq!(final_path, meeting_folder.join("audio_stereo.mp4"));
-        assert!(final_path.exists());
+        let decoded = crate::audio::decoder::decode_audio_file(&final_path).unwrap();
+        assert_eq!((decoded.channels, decoded.sample_rate), (2, 48000));
+        assert!((decoded.duration_seconds - 60.0).abs() < 0.1);
+        for (second, active_channel) in [(15, 0), (45, 1)] {
+            let start = second * 48000 * 2;
+            let mut power = [0.0; 2];
+            for pair in decoded.samples[start..start + 48000 * 2].chunks_exact(2) {
+                power[0] += pair[0] * pair[0];
+                power[1] += pair[1] * pair[1];
+            }
+            assert!(power[active_channel] > 1.0);
+            assert!(power[active_channel] > 100.0 * power[1 - active_channel]);
+        }
         assert!(!meeting_folder.join(".checkpoints_stereo").exists());
     }
 
