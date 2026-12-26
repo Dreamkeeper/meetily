@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState, useRef } from 'react';
 import { Play, Pause, Square, Mic, AlertCircle, X } from 'lucide-react';
 import { ProcessRequest, SummaryResponse } from '@/types/summary';
 import { listen } from '@tauri-apps/api/event';
+import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import Analytics from '@/lib/analytics';
@@ -62,6 +63,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   const [transcriptionErrors, setTranscriptionErrors] = useState(0);
   const [isValidatingModel, setIsValidatingModel] = useState(false);
   const [speechDetected, setSpeechDetected] = useState(false);
+  const [audioOnly, setAudioOnly] = useState(false);
   const [deviceError, setDeviceError] = useState<{ title: string, message: string } | null>(null);
 
   const currentTime = 0;
@@ -100,11 +102,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
     setSpeechDetected(false); // Reset speech detection on new recording
 
     try {
-      // Call the validation callback which will:
-      // 1. Check if model is ready
-      // 2. Show appropriate toast/modal
-      // 3. Call backend if valid
-      // 4. Update UI state
+      // The backend validates devices and chooses live or audio-only recording.
       await onRecordingStart();
     } catch (error) {
       console.error('Failed to start recording:', error);
@@ -118,7 +116,9 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       const errorMsg = error instanceof Error ? error.message : String(error);
 
       // Check for device-related errors
-      if (errorMsg.startsWith('Your saved ') && errorMsg.includes('Choose a device in Recording Settings.')) {
+      if (errorMsg.startsWith('Live transcription is unavailable and audio saving is disabled.')) {
+        setDeviceError({ title: 'Enable audio saving or live transcription', message: errorMsg });
+      } else if (errorMsg.startsWith('Your saved ') && errorMsg.includes('Choose a device in Recording Settings.')) {
         setDeviceError({ title: 'Update Audio Device Selection', message: errorMsg });
       } else if (errorMsg.includes('microphone') || errorMsg.includes('mic') || errorMsg.includes('input')) {
         setDeviceError({
@@ -313,7 +313,19 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
           setSpeechDetected(true);
         });
 
+        const deferredUnsubscribe = await listen<{ live_transcription?: boolean }>('recording-started', (event) => {
+          const deferred = event.payload.live_transcription === false;
+          setAudioOnly(deferred);
+          if (deferred) {
+            toast.warning('Recording audio only', {
+              description: 'Audio is being saved without live transcription. Configure a model and transcribe it later.',
+              duration: 12000,
+            });
+          }
+        });
+
         unsubscribes = [
+          deferredUnsubscribe,
           transcriptErrorUnsubscribe,
           transcriptionErrorUnsubscribe,
           speechDetectedUnsubscribe
@@ -486,6 +498,10 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
             </>
           )}
         </div>
+
+          {isRecording && audioOnly && (
+            <p className="text-xs text-amber-700 text-center mt-2" role="status">Audio only · Transcribe later</p>
+          )}
 
         {/* Show validation status only */}
         {isValidatingModel && (

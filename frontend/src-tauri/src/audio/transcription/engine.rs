@@ -140,16 +140,6 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
             // unreachable, so recording can start if either is available.
             let url = remote_whisper_url(&config.model);
             info!("🔍 Checking Remote Whisper server at {} (fallback: local Parakeet)", url);
-            let fallback_ready = match crate::parakeet_engine::commands::parakeet_init().await {
-                Ok(()) => crate::parakeet_engine::commands::parakeet_validate_model_ready_with_config(app)
-                    .await
-                    .map_err(|e| warn!("⚠️ Parakeet fallback not available: {}", e))
-                    .is_ok(),
-                Err(e) => {
-                    warn!("⚠️ Parakeet fallback not available: {}", e);
-                    false
-                }
-            };
             // Only a quick reachability check here: loading the model on the server can take a
             // minute, so warm-up runs in the background and never delays the recording start
             // (segments that arrive before the server is ready go to the Parakeet fallback).
@@ -165,14 +155,29 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                     });
                     Ok(())
                 }
-                Err(e) if fallback_ready => {
-                    warn!("⚠️ Remote Whisper server unreachable ({}), recording will use local Parakeet until it responds", e);
-                    Ok(())
-                }
-                Err(e) => Err(format!(
-                    "Remote Whisper server at {} is unreachable ({}) and no local Parakeet model is available as fallback.",
-                    url, e
-                )),
+                Err(e) => {
+                    // The fallback is optional. Initialize/load it only after the
+                    // remote server proves unreachable, never as a prerequisite.
+                    let fallback_ready = match crate::parakeet_engine::commands::parakeet_init().await {
+                        Ok(()) => crate::parakeet_engine::commands::parakeet_validate_model_ready_with_config(app)
+                            .await
+                            .map_err(|e| warn!("⚠️ Parakeet fallback not available: {}", e))
+                            .is_ok(),
+                        Err(e) => {
+                            warn!("⚠️ Parakeet fallback not available: {}", e);
+                            false
+                        }
+                    };
+                    if fallback_ready {
+                        warn!("Remote Whisper server unreachable ({}); using local Parakeet", e);
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "Remote Whisper server at {} is unreachable ({}) and no local Parakeet model is available as fallback.",
+                            url, e
+                        ))
+                    }
+                },
             }
         }
         other => {

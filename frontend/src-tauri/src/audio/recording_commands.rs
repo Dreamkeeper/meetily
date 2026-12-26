@@ -456,23 +456,15 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         ));
     }
 
-    // Validate that transcription models are available before starting recording
-    info!("🔍 Validating transcription model availability before starting recording...");
-    if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
-        error!("Model validation failed: {}", validation_error);
-
-        // Emit error event for frontend - actionable: false to show toast instead of modal
-        // (download progress is already shown in top-right toast)
-        let _ = app.emit("transcription-error", serde_json::json!({
-            "error": validation_error,
-            "userMessage": format!("Recording cannot start: {}", validation_error),
-            "actionable": false,
-            "phase": "startup"
-        }));
-
-        return Err(validation_error);
-    }
-    info!("✅ Transcription model validation passed");
+    // Start without requiring AI downloads. If live transcription isn't ready,
+    // retain the recording for later transcription (provided audio saving is enabled).
+    let transcription_ready = match transcription::validate_transcription_model_ready(&app).await {
+        Ok(()) => true,
+        Err(error) => {
+            warn!("Live transcription unavailable; audio-only recording is possible: {}", error);
+            false
+        }
+    };
 
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
@@ -496,6 +488,10 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
                 return Err(format!("Failed to load recording preferences: {}", e));
             }
         };
+
+    if !transcription_ready && !auto_save {
+        return Err("Live transcription is unavailable and audio saving is disabled. Enable audio saving in Settings or configure a transcription engine.".to_string());
+    }
 
     #[cfg(target_os = "linux")]
     let (microphone_device, system_device) = resolve_linux_devices_for_start(&app, preferred_mic_name.as_deref(), preferred_system_name.as_deref()).await?;
@@ -595,7 +591,16 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     drop(engine_lifecycle_guard);
 
     // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    let task_handle = if transcription_ready {
+        transcription::start_transcription_task(app.clone(), transcription_receiver)
+    } else {
+        // Keep the channel drained without initializing a second engine or
+        // accumulating speech chunks. The independent recording saver retains audio.
+        let mut receiver = transcription_receiver;
+        tokio::spawn(async move {
+            while receiver.recv().await.is_some() {}
+        })
+    };
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -638,7 +643,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     app.emit("recording-started", serde_json::json!({
         "message": "Recording started successfully with parallel processing",
         "devices": ["Default Microphone", "Default System Audio"],
-        "workers": 3
+        "workers": if transcription_ready { 3 } else { 0 },
+        "live_transcription": transcription_ready
     })).map_err(|e| e.to_string())?;
 
     // Update tray menu to reflect recording state
@@ -692,23 +698,15 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         ));
     }
 
-    // Validate that transcription models are available before starting recording
-    info!("🔍 Validating transcription model availability before starting recording...");
-    if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
-        error!("Model validation failed: {}", validation_error);
-
-        // Emit error event for frontend - actionable: false to show toast instead of modal
-        // (download progress is already shown in top-right toast)
-        let _ = app.emit("transcription-error", serde_json::json!({
-            "error": validation_error,
-            "userMessage": format!("Recording cannot start: {}", validation_error),
-            "actionable": false,
-            "phase": "startup"
-        }));
-
-        return Err(validation_error);
-    }
-    info!("✅ Transcription model validation passed");
+    // Start without requiring AI downloads. If live transcription isn't ready,
+    // retain the recording for later transcription (provided audio saving is enabled).
+    let transcription_ready = match transcription::validate_transcription_model_ready(&app).await {
+        Ok(()) => true,
+        Err(error) => {
+            warn!("Live transcription unavailable; audio-only recording is possible: {}", error);
+            false
+        }
+    };
 
     // Notify frontend that startup has begun (surfaces STARTING state)
     app.emit("recording-starting", serde_json::json!({
@@ -720,6 +718,10 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     let (mic_device_name, system_device_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name, system_device_name).await?;
     let auto_save = prefs.auto_save;
     let save_separate_channels = prefs.save_separate_channels;
+
+    if !transcription_ready && !auto_save {
+        return Err("Live transcription is unavailable and audio saving is disabled. Enable audio saving in Settings or configure a transcription engine.".to_string());
+    }
 
     #[cfg(target_os = "linux")]
     let (mic_device, system_device) = resolve_linux_devices_for_start(&app, mic_device_name.as_deref(), system_device_name.as_deref()).await?;
@@ -818,7 +820,16 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     drop(engine_lifecycle_guard);
 
     // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    let task_handle = if transcription_ready {
+        transcription::start_transcription_task(app.clone(), transcription_receiver)
+    } else {
+        // Keep the channel drained without initializing a second engine or
+        // accumulating speech chunks. The independent recording saver retains audio.
+        let mut receiver = transcription_receiver;
+        tokio::spawn(async move {
+            while receiver.recv().await.is_some() {}
+        })
+    };
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -864,7 +875,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
             mic_device_name.unwrap_or_else(|| "Default Microphone".to_string()),
             system_device_name.unwrap_or_else(|| "Default System Audio".to_string())
         ],
-        "workers": 3
+        "workers": if transcription_ready { 3 } else { 0 },
+        "live_transcription": transcription_ready
     })).map_err(|e| e.to_string())?;
 
     // Update tray menu to reflect recording state

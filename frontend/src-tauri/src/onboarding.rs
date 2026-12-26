@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::StoreExt;
-use log::{info, warn, error};
+use log::{info, warn};
 use anyhow::Result;
 
 use crate::state::AppState;
@@ -175,32 +175,21 @@ pub async fn complete_onboarding<R: Runtime>(
 ) -> Result<(), String> {
     info!("Completing onboarding with builtin-ai model: {}", model);
 
-    // Step 1: Save model configuration to SQLite database FIRST
+    // Configure defaults only if missing; never overwrite an existing remote
+    // transcription provider or externally configured summary provider.
     let pool = state.db_manager.pool();
 
-    // Onboarding always uses builtin-ai (local LLM)
-    if let Err(e) = SettingsRepository::save_model_config(
-        pool,
-        "builtin-ai",
-        &model,
-        "large-v3",
-        None,
-    ).await {
-        error!("Failed to save builtin-ai model config: {}", e);
-        return Err(format!("Failed to save builtin-ai model config: {}", e));
+    if SettingsRepository::get_model_config(pool).await.map_err(|e| e.to_string())?.is_none() {
+        SettingsRepository::save_model_config(pool, "builtin-ai", &model, "large-v3", None)
+            .await
+            .map_err(|e| format!("Failed to save summary model default: {}", e))?;
     }
-    info!("Saved builtin-ai model config: model={}", model);
 
-    // Save transcription model config (parakeet provider) - always parakeet
-    if let Err(e) = SettingsRepository::save_transcript_config(
-        pool,
-        "parakeet",
-        crate::config::DEFAULT_PARAKEET_MODEL,
-    ).await {
-        error!("Failed to save transcription model config: {}", e);
-        return Err(format!("Failed to save transcription model config: {}", e));
+    if SettingsRepository::get_transcript_config(pool).await.map_err(|e| e.to_string())?.is_none() {
+        SettingsRepository::save_transcript_config(pool, "parakeet", crate::config::DEFAULT_PARAKEET_MODEL)
+            .await
+            .map_err(|e| format!("Failed to save transcription model default: {}", e))?;
     }
-    info!("Saved transcription model config: provider=parakeet, model={}", crate::config::DEFAULT_PARAKEET_MODEL);
 
     // Step 2: Only NOW mark onboarding as complete (after DB operations succeed)
     let mut status = load_onboarding_status(&app)
@@ -209,8 +198,8 @@ pub async fn complete_onboarding<R: Runtime>(
 
     status.completed = true;
     status.current_step = 4; // Max step (4 on macOS with permissions, 3 on other platforms)
-    status.model_status.parakeet = "downloaded".to_string();
-    status.model_status.summary = "downloaded".to_string();
+    // Completion does not imply either model exists. Model readiness is checked
+    // when that feature is explicitly requested.
     status.model_status.selected_summary_model = Some(model.clone());
 
     save_onboarding_status(&app, &status)

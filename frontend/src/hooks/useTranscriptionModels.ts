@@ -63,6 +63,7 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
 
     // Fetch Parakeet models
     try {
+      await invoke('parakeet_init');
       const parakeetModels = await invoke<RawModelInfo[]>('parakeet_get_available_models');
       const availableParakeet = parakeetModels
         .filter((m) => m.status === 'Available')

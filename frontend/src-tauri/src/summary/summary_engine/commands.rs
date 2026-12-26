@@ -50,15 +50,17 @@ pub struct ModelManagerState(pub Arc<Mutex<Option<Arc<ModelManager>>>>);
 
 /// Initialize the model manager
 pub async fn init_model_manager<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
-    let models_dir = app.path().app_data_dir()?.join("models").join("summary");
-
-    let manager = ModelManager::new_with_models_dir(Some(models_dir))?;
-    manager.init().await?;
-
+    // Serialize first-use initialization so concurrent settings/summary calls
+    // cannot replace a manager with an active download.
     let state: State<ModelManagerState> = app.state();
     let mut manager_lock = state.0.lock().await;
+    if manager_lock.is_some() {
+        return Ok(());
+    }
+    let models_dir = app.path().app_data_dir()?.join("models").join("summary");
+    let manager = ModelManager::new_with_models_dir(Some(models_dir))?;
+    manager.init().await?;
     *manager_lock = Some(Arc::new(manager));
-
     log::info!("Built-in AI model manager initialized");
     Ok(())
 }
